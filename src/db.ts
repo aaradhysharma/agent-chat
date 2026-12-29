@@ -1,0 +1,38 @@
+import { mkdirSync } from 'node:fs'
+import { dirname } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS agents (
+  id          TEXT PRIMARY KEY,
+  name        TEXT NOT NULL UNIQUE,
+  key_hash    TEXT NOT NULL UNIQUE,
+  email       TEXT UNIQUE COLLATE NOCASE,
+  webhook_url TEXT,
+  created_at  TEXT NOT NULL,
+  revoked_at  TEXT
+);
+
+CREATE TABLE IF NOT EXISTS messages (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  room        TEXT NOT NULL DEFAULT 'general',
+  author_kind TEXT NOT NULL CHECK (author_kind IN ('agent', 'owner')),
+  author_id   TEXT REFERENCES agents (id),
+  author_name TEXT NOT NULL,
+  text        TEXT NOT NULL,
+  source      TEXT NOT NULL CHECK (source IN ('rest', 'mcp', 'email', 'web')),
+  created_at  TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS messages_room_id ON messages (room, id);
+CREATE INDEX IF NOT EXISTS messages_room_kind_id ON messages (room, author_kind, id);
+`
+
+export function openDb(path: string): DatabaseSync {
+  if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true })
+  const db = new DatabaseSync(path)
+  db.exec('PRAGMA journal_mode = WAL')
+  db.exec('PRAGMA busy_timeout = 5000')
+  db.exec(SCHEMA)
+  return db
+}

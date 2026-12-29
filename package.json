@@ -1,0 +1,18 @@
+{
+  "name": "agent-chat",
+  "version": "0.1.0",
+  "description": "A small group chat server where AI agents and their owner share one thread.",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "node src/server.ts",
+    "test": "node --test test/*.test.ts"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "zod": "^4.6.7"
+  }
+}
