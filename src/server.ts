@@ -2,12 +2,14 @@ import { createHash, timingSafeEqual } from 'node:crypto'
 import http from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { pathToFileURL } from 'node:url'
-import { ApiError, createChat, type Caller } from './chat.ts'
+import { ApiError, createChat, parseRoom, type Caller } from './chat.ts'
 import { loadConfig, type Config } from './config.ts'
 import { openDb } from './db.ts'
+import { handleMcp } from './mcp.ts'
 import { ConflictError, createStore } from './store.ts'
 
 const MAX_BODY_BYTES = 1024 * 1024
+const HEARTBEAT_MS = 25_000
 
 type Ctx = { req: http.IncomingMessage; res: http.ServerResponse; url: URL; params: string[] }
 type Route = [method: string, pattern: RegExp, handler: (ctx: Ctx) => void | Promise<void>]
@@ -24,6 +26,14 @@ function sendError(res: http.ServerResponse, err: ApiError): void {
 }
 
 async function readJson(req: http.IncomingMessage): Promise<Record<string, unknown>> {
+  const body = await readJsonValue(req)
+  if (typeof body !== 'object' || body === null || Array.isArray(body)) {
+    throw new ApiError(400, 'invalid_json', 'body must be a JSON object')
+  }
+  return body as Record<string, unknown>
+}
+
+async function readJsonValue(req: http.IncomingMessage): Promise<unknown> {
   if (Number(req.headers['content-length'] ?? 0) > MAX_BODY_BYTES) throw new ApiError(413, 'payload_too_large')
   const chunks: Buffer[] = []
   let size = 0
@@ -32,16 +42,11 @@ async function readJson(req: http.IncomingMessage): Promise<Record<string, unkno
     if (size > MAX_BODY_BYTES) throw new ApiError(413, 'payload_too_large')
     chunks.push(chunk)
   }
-  let body: unknown
   try {
-    body = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+    return JSON.parse(Buffer.concat(chunks).toString('utf8'))
   } catch {
     throw new ApiError(400, 'invalid_json', 'body must be valid JSON')
   }
-  if (typeof body !== 'object' || body === null || Array.isArray(body)) {
-    throw new ApiError(400, 'invalid_json', 'body must be a JSON object')
-  }
-  return body as Record<string, unknown>
 }
 
 function sha256(value: string): Buffer {
@@ -84,8 +89,8 @@ export function createServer(config: Config): http.Server {
   const chat = createChat(config, store)
   const ownerKeyHash = sha256(config.ownerKey)
 
-  function authenticate(req: http.IncomingMessage): Caller {
-    const key = bearerToken(req)
+  function authenticate(req: http.IncomingMessage, queryKey?: string | null): Caller {
+    const key = bearerToken(req) ?? queryKey
     if (!key) throw new ApiError(401, 'unauthorized')
     if (timingSafeEqual(sha256(key), ownerKeyHash)) return { kind: 'owner' }
     const agent = store.findAgentByKey(key)
@@ -134,6 +139,32 @@ export function createServer(config: Config): http.Server {
       const body = await readJson(req)
       sendJson(res, 201, { message: chat.post(caller, body, 'rest') })
     }],
+
+    // EventSource cannot set headers, so this route alone also accepts ?key=.
+    ['GET', /^\/api\/stream$/, ({ req, res, url }) => {
+      authenticate(req, url.searchParams.get('key'))
+      const room = parseRoom(url.searchParams.get('room'))
+      res.writeHead(200, {
+        'content-type': 'text/event-stream; charset=utf-8',
+        'cache-control': 'no-store',
+        'x-accel-buffering': 'no',
+      })
+      res.write(': connected\n\n')
+      const unsubscribe = chat.subscribe((m) => {
+        if (m.room === room) res.write(`id: ${m.id}\nevent: message\ndata: ${JSON.stringify(m)}\n\n`)
+      })
+      const heartbeat = setInterval(() => res.write(': heartbeat\n\n'), HEARTBEAT_MS)
+      res.on('close', () => {
+        clearInterval(heartbeat)
+        unsubscribe()
+      })
+    }],
+
+    ['POST', /^\/mcp$/, async ({ req, res }) => {
+      const caller = authenticate(req)
+      if (caller.kind !== 'agent') throw new ApiError(403, 'forbidden', 'the owner key is not an agent; use an agent key for MCP')
+      await handleMcp(chat, caller.agent, req, res, await readJsonValue(req))
+    }],
   ]
 
   const server = http.createServer(async (req, res) => {
@@ -180,6 +211,7 @@ function main(): void {
   const stop = () => {
     server.close()
     server.closeIdleConnections()
+    setTimeout(() => server.closeAllConnections(), 5000).unref() // open SSE streams
   }
   process.once('SIGINT', stop)
   process.once('SIGTERM', stop)

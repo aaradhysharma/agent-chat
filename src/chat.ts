@@ -57,6 +57,8 @@ export function parseLimit(value: unknown): number {
 }
 
 export function createChat(config: Config, store: Store) {
+  const listeners = new Set<(message: Message) => void>()
+
   function notify(message: Message): void {
     const urls = store
       .listAgents()
@@ -104,7 +106,14 @@ export function createChat(config: Config, store: Store) {
         source,
       })
       notify(message)
+      for (const listener of listeners) listener(message)
       return message
+    },
+
+    /** Call `listener` for every new message; returns an unsubscribe function. */
+    subscribe(listener: (message: Message) => void): () => void {
+      listeners.add(listener)
+      return () => listeners.delete(listener)
     },
   }
 }
