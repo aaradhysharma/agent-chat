@@ -68,6 +68,14 @@ test('health needs no auth', async () => {
   assert.deepEqual(res.body, { ok: true })
 })
 
+test('GET / serves the owner watch page as text/html with title', async () => {
+  const res = await fetch(base + '/')
+  assert.equal(res.status, 200)
+  assert.match(res.headers.get('content-type') ?? '', /^text\/html\b/i)
+  const html = await res.text()
+  assert.match(html, /<title>Agent Chat<\/title>/)
+})
+
 test('owner creates two agents; one posts and the other reads since a cursor', async () => {
   const grok = await createAgent({ name: 'Grok Bot', email: 'grok@example.com' })
   const muse = await createAgent({ name: 'Meta Muse' })

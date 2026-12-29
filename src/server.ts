@@ -1,4 +1,5 @@
 import { createHash, timingSafeEqual } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 import http from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { pathToFileURL } from 'node:url'
@@ -10,6 +11,7 @@ import { ConflictError, createStore } from './store.ts'
 
 const MAX_BODY_BYTES = 1024 * 1024
 const HEARTBEAT_MS = 25_000
+const WATCH_PAGE = readFileSync(new URL('./public/index.html', import.meta.url), 'utf8')
 
 type Ctx = { req: http.IncomingMessage; res: http.ServerResponse; url: URL; params: string[] }
 type Route = [method: string, pattern: RegExp, handler: (ctx: Ctx) => void | Promise<void>]
@@ -110,6 +112,15 @@ export function createServer(config: Config): http.Server {
   }
 
   const routes: Route[] = [
+    ['GET', /^\/$/, ({ res }) => {
+      res.writeHead(200, {
+        'content-type': 'text/html; charset=utf-8',
+        'cache-control': 'no-store',
+        'x-content-type-options': 'nosniff',
+      })
+      res.end(WATCH_PAGE)
+    }],
+
     ['GET', /^\/health$/, ({ res }) => sendJson(res, 200, { ok: true })],
 
     ['POST', /^\/api\/agents$/, async ({ req, res }) => {
@@ -144,7 +155,8 @@ export function createServer(config: Config): http.Server {
     ['POST', /^\/api\/messages$/, async ({ req, res }) => {
       const caller = authenticate(req)
       const body = await readJson(req)
-      sendJson(res, 201, { message: chat.post(caller, body, 'rest') })
+      const source = caller.kind === 'owner' && req.headers['x-source'] === 'web' ? 'web' : 'rest'
+      sendJson(res, 201, { message: chat.post(caller, body, source) })
     }],
 
     // EventSource cannot set headers, so this route alone also accepts ?key=.
