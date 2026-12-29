@@ -83,11 +83,18 @@ function parseWebhookUrl(value: unknown): string | null {
   return url.href
 }
 
+/** Address from a bare "a@b" or "Name <a@b>" From value. */
+function fromAddress(value: unknown): string {
+  if (typeof value !== 'string') throw new ApiError(400, 'invalid_from', 'from must be a string')
+  return (/<([^<>]*)>\s*$/.exec(value)?.[1] ?? value).trim()
+}
+
 export function createServer(config: Config): http.Server {
   const db = openDb(config.dbPath)
   const store = createStore(db)
   const chat = createChat(config, store)
   const ownerKeyHash = sha256(config.ownerKey)
+  const emailSecretHash = config.emailWebhookSecret ? sha256(config.emailWebhookSecret) : null
 
   function authenticate(req: http.IncomingMessage, queryKey?: string | null): Caller {
     const key = bearerToken(req) ?? queryKey
@@ -158,6 +165,21 @@ export function createServer(config: Config): http.Server {
         clearInterval(heartbeat)
         unsubscribe()
       })
+    }],
+
+    ['POST', /^\/email\/inbound$/, async ({ req, res }) => {
+      if (!emailSecretHash) throw new ApiError(503, 'email_disabled')
+      const given = req.headers['x-webhook-secret']
+      if (typeof given !== 'string' || !timingSafeEqual(sha256(given), emailSecretHash)) throw new ApiError(401, 'unauthorized')
+      const body = await readJson(req)
+      const byKey = body.key !== undefined && body.key !== null
+      const agent = byKey
+        ? typeof body.key === 'string' ? store.findAgentByKey(body.key) : null
+        : store.findAgentByEmail(fromAddress(body.from))
+      if (!agent) throw byKey ? new ApiError(401, 'unauthorized') : new ApiError(404, 'unknown_sender')
+      const empty = typeof body.text !== 'string' || body.text.trim() === ''
+      const text = empty && typeof body.subject === 'string' ? body.subject : body.text
+      sendJson(res, 201, { message: chat.post({ kind: 'agent', agent }, { room: body.room, text }, 'email') })
     }],
 
     ['POST', /^\/mcp$/, async ({ req, res }) => {
