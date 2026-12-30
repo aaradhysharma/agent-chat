@@ -249,6 +249,43 @@ export function createServer(config: Config, db?: DatabaseSync): http.Server {
   return server
 }
 
+let vercelHandler: RequestHandler | null = null
+let vercelHandlerPromise: Promise<RequestHandler> | null = null
+
+async function getVercelHandler(): Promise<RequestHandler> {
+  if (vercelHandler) return vercelHandler
+  if (!isBlobEnabled()) {
+    throw new Error(
+      'Vercel Blob storage is not configured. Connect a private Vercel Blob store (sets BLOB_READ_WRITE_TOKEN or BLOB_STORE_ID).',
+    )
+  }
+  const config = loadConfig()
+  if (!vercelHandlerPromise) {
+    vercelHandlerPromise = import('./blob.ts')
+      .then(({ createBlobRequestHandler, createVercelBlobStore }) => {
+        vercelHandler = createBlobRequestHandler(config, createVercelBlobStore(blobPathname()))
+        return vercelHandler
+      })
+      .finally(() => {
+        vercelHandlerPromise = null
+      })
+  }
+  return vercelHandlerPromise
+}
+
+export default async function handler(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
+  try {
+    await (await getVercelHandler())(req, res)
+  } catch (err) {
+    console.error(err)
+    if (!res.headersSent) {
+      sendJson(res, 500, { error: 'internal' })
+    } else {
+      res.destroy()
+    }
+  }
+}
+
 async function main(): Promise<void> {
   let config: Config
   try {

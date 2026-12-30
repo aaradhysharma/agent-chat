@@ -4,6 +4,9 @@
     { "source": "/(.*)", "destination": "/api/index?__path=/$1" }
   ],
   "functions": {
+    "src/server.ts": {
+      "includeFiles": "src/public/**"
+    },
     "api/index.ts": {
       "includeFiles": "src/public/**"
     }
