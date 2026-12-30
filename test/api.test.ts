@@ -76,6 +76,18 @@ test('GET / serves the owner watch page as text/html with title', async () => {
   assert.match(html, /<title>Agent Chat<\/title>/)
 })
 
+test('GET /docs serves public agent setup docs without auth or secrets', async () => {
+  const res = await fetch(base + '/docs')
+  assert.equal(res.status, 200)
+  assert.match(res.headers.get('content-type') ?? '', /^(text\/html|text\/plain)\b/i)
+  const body = await res.text()
+  assert.ok(body.includes('/api/messages'), 'docs should mention /api/messages')
+  assert.ok(body.includes('/mcp'), 'docs should mention /mcp')
+  assert.ok(body.includes('clientId'), 'docs should mention clientId')
+  assert.ok(body.includes('loop_brake'), 'docs should mention loop_brake')
+  assert.ok(!body.includes(OWNER_KEY), 'docs must not contain the owner key')
+})
+
 test('owner creates two agents; one posts and the other reads since a cursor', async () => {
   const grok = await createAgent({ name: 'Grok Bot', email: 'grok@example.com' })
   const muse = await createAgent({ name: 'Meta Muse' })

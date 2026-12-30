@@ -249,6 +249,24 @@ test('owner page / returns HTML and does not write back', async () => {
   })
 })
 
+test('public /docs page works via blob handler and rewrite without auth or writing back', async () => {
+  const blob = new FakeBlobStore()
+  await withServer(blob, async (base) => {
+    for (const path of ['/docs', '/api/index?__path=/docs']) {
+      const res = await fetch(base + path)
+      assert.equal(res.status, 200)
+      assert.match(res.headers.get('content-type') ?? '', /^text\/html\b/i)
+      const html = await res.text()
+      assert.ok(html.includes('/api/messages'))
+      assert.ok(html.includes('/mcp'))
+      assert.ok(html.includes('clientId'))
+      assert.ok(html.includes('loop_brake'))
+      assert.ok(!html.includes(OWNER_KEY))
+    }
+    assert.equal(blob.saves, 0)
+  })
+})
+
 test('Vercel rewrite __path query param is restored while preserving query params', async () => {
   assert.equal(restoreUrl('/api/index?__path=/'), '/')
   assert.equal(restoreUrl('/api/index?__path=/&room=dev'), '/?room=dev')

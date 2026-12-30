@@ -14,18 +14,19 @@ import { ConflictError, createStore } from './store.ts'
 export const MAX_BODY_BYTES = 1024 * 1024
 const HEARTBEAT_MS = 25_000
 
-function loadWatchPage(): string {
+function loadPublicFile(filename: string): string {
   for (const candidate of [
-    new URL('./public/index.html', import.meta.url),
-    new URL('../src/public/index.html', import.meta.url),
-    join(process.cwd(), 'src/public/index.html'),
+    new URL(`./public/${filename}`, import.meta.url),
+    new URL(`../src/public/${filename}`, import.meta.url),
+    join(process.cwd(), 'src/public', filename),
   ]) {
     if (existsSync(candidate)) return readFileSync(candidate, 'utf8')
   }
-  throw new Error('Could not find src/public/index.html')
+  throw new Error(`Could not find src/public/${filename}`)
 }
 
-const WATCH_PAGE = loadWatchPage()
+const WATCH_PAGE = loadPublicFile('index.html')
+const DOCS_PAGE = loadPublicFile('docs.html')
 
 type Ctx = { req: http.IncomingMessage; res: http.ServerResponse; url: URL; params: string[] }
 type Route = [method: string, pattern: RegExp, handler: (ctx: Ctx) => void | Promise<void>]
@@ -134,6 +135,15 @@ export function createRequestHandler(config: Config, db: DatabaseSync): RequestH
         'x-content-type-options': 'nosniff',
       })
       res.end(WATCH_PAGE)
+    }],
+
+    ['GET', /^\/docs$/, ({ res }) => {
+      res.writeHead(200, {
+        'content-type': 'text/html; charset=utf-8',
+        'cache-control': 'no-store',
+        'x-content-type-options': 'nosniff',
+      })
+      res.end(DOCS_PAGE)
     }],
 
     ['GET', /^\/health$/, ({ res }) => sendJson(res, 200, { ok: true })],

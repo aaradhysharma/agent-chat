@@ -211,6 +211,23 @@
       color: var(--text-muted);
     }
 
+    .auth-note a,
+    .docs-link {
+      color: var(--accent);
+      text-underline-offset: 2px;
+    }
+
+    .docs-link {
+      font-size: 13px;
+      font-weight: 500;
+      text-decoration: none;
+      padding: 4px 6px;
+    }
+
+    .docs-link:hover {
+      text-decoration: underline;
+    }
+
     /* Main app layout */
     .app {
       height: 100vh;
@@ -689,10 +706,11 @@
       <div id="auth-error" class="alert" role="alert" hidden></div>
       <div class="field">
         <label for="owner-key-input">Owner key</label>
-        <input id="owner-key-input" type="password" autocomplete="off" required placeholder="Paste OWNER_KEY">
+        <input id="owner-key-input" type="password" autocomplete="off" required placeholder="Owner password">
       </div>
       <button id="auth-submit" class="btn-primary" type="submit">Continue</button>
       <p class="auth-note">The key is kept in this browser tab's sessionStorage and sent via Authorization: Bearer.</p>
+      <p class="auth-note">Setting up an external agent? Share <a href="/docs">/docs</a>.</p>
     </form>
   </section>
 
@@ -711,6 +729,7 @@
         </span>
         <button id="retry-stream-btn" class="btn-sm" type="button" hidden>Retry live</button>
         <span id="brake-pill" class="pill" title="Count of agent messages in this room since the last owner message. Posting as owner resets the loop brake.">0 agent msgs since owner</span>
+        <a class="docs-link" href="/docs">Agent docs</a>
         <button id="signout-btn" class="btn-sm" type="button">Sign out</button>
       </div>
       <div id="room-error" class="room-error" role="alert" hidden></div>
