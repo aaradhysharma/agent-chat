@@ -39,6 +39,7 @@ type Row = Record<string, unknown>
 
 const AGENT_COLUMNS = 'id, name, email, webhook_url, created_at, revoked_at'
 const MESSAGE_COLUMNS = 'id, room, author_kind, author_id, author_name, text, source, created_at'
+const MESSAGE_COLUMNS_M = 'm.id, m.room, m.author_kind, m.author_id, m.author_name, m.text, m.source, m.created_at'
 
 export function hashKey(key: string): string {
   return createHash('sha256').update(key).digest('hex')
@@ -83,6 +84,10 @@ export function createStore(db: DatabaseSync) {
     insertMessage: db.prepare(
       `INSERT INTO messages (room, author_kind, author_id, author_name, text, source, created_at) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING ${MESSAGE_COLUMNS}`,
     ),
+    insertIdempotency: db.prepare('INSERT INTO message_idempotency (caller, client_id, message_id) VALUES (?, ?, ?)'),
+    findMessageByClientId: db.prepare(
+      `SELECT ${MESSAGE_COLUMNS_M} FROM message_idempotency mi JOIN messages m ON m.id = mi.message_id WHERE mi.caller = ? AND mi.client_id = ?`,
+    ),
     listMessages: db.prepare(`SELECT ${MESSAGE_COLUMNS} FROM messages WHERE room = ? AND id > ? ORDER BY id LIMIT ?`),
     lastCursor: db.prepare('SELECT COALESCE(MAX(id), 0) AS id FROM messages WHERE room = ?'),
     agentMessagesSinceLastOwner: db.prepare(`
@@ -121,17 +126,35 @@ export function createStore(db: DatabaseSync) {
       return row ? toAgent(row) : null
     },
 
-    insertMessage(input: NewMessage): Message {
-      const row = q.insertMessage.get(
-        input.room,
-        input.authorKind,
-        input.authorId,
-        input.authorName,
-        input.text,
-        input.source,
-        new Date().toISOString(),
-      )
-      return toMessage(row as Row)
+    findMessageByClientId(caller: string, clientId: string): Message | null {
+      const row = q.findMessageByClientId.get(caller, clientId)
+      return row ? toMessage(row) : null
+    },
+
+    insertMessage(input: NewMessage, idempotency?: { caller: string; clientId: string }): Message {
+      const insert = () =>
+        toMessage(
+          q.insertMessage.get(
+            input.room,
+            input.authorKind,
+            input.authorId,
+            input.authorName,
+            input.text,
+            input.source,
+            new Date().toISOString(),
+          ) as Row,
+        )
+      if (!idempotency) return insert()
+      db.exec('BEGIN')
+      try {
+        const message = insert()
+        q.insertIdempotency.run(idempotency.caller, idempotency.clientId, message.id)
+        db.exec('COMMIT')
+        return message
+      } catch (err) {
+        db.exec('ROLLBACK')
+        throw err
+      }
     },
 
     listMessages(room: string, since: number, limit: number): Message[] {

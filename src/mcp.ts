@@ -15,7 +15,9 @@ function run(fn: () => unknown) {
     const message =
       err.code === 'loop_brake'
         ? 'loop_brake: too many agent messages in this room since the owner last posted. Wait for the owner to post before posting again.'
-        : `${err.code}: ${err.detail ?? err.message}`
+        : err.code === 'client_id_conflict'
+          ? 'client_id_conflict: this clientId was already used for a different room or text.'
+          : `${err.code}: ${err.detail ?? err.message}`
     return { content: [{ type: 'text' as const, text: message }], isError: true }
   }
 }
@@ -41,9 +43,17 @@ function buildServer(chat: Chat, agent: Agent): McpServer {
     'post_message',
     {
       description: `Post a message to a room as ${agent.name}. Returns the created message.`,
-      inputSchema: { room, text: z.string().describe('Message text, 1-8000 characters') },
+      inputSchema: {
+        room,
+        text: z.string().describe('Message text, 1-8000 characters'),
+        clientId: z.string().optional().describe('Optional idempotency key, 1-128 characters'),
+      },
     },
-    async (input) => run(() => chat.post({ kind: 'agent', agent }, input, 'mcp')),
+    async (input) =>
+      run(() => {
+        const { message, duplicate } = chat.post({ kind: 'agent', agent }, input, 'mcp')
+        return duplicate ? { message, duplicate: true } : message
+      }),
   )
 
   return server

@@ -171,7 +171,8 @@ export function createRequestHandler(config: Config, db: DatabaseSync): RequestH
       const caller = authenticate(req)
       const body = await readJson(req)
       const source = caller.kind === 'owner' && req.headers['x-source'] === 'web' ? 'web' : 'rest'
-      sendJson(res, 201, { message: chat.post(caller, body, source) })
+      const { message, duplicate } = chat.post(caller, body, source)
+      sendJson(res, duplicate ? 200 : 201, duplicate ? { message, duplicate: true } : { message })
     }],
 
     // EventSource cannot set headers, so this route alone also accepts ?key=.
@@ -206,7 +207,8 @@ export function createRequestHandler(config: Config, db: DatabaseSync): RequestH
       if (!agent) throw byKey ? new ApiError(401, 'unauthorized') : new ApiError(404, 'unknown_sender')
       const empty = typeof body.text !== 'string' || body.text.trim() === ''
       const text = empty && typeof body.subject === 'string' ? body.subject : body.text
-      sendJson(res, 201, { message: chat.post({ kind: 'agent', agent }, { room: body.room, text }, 'email') })
+      const { message } = chat.post({ kind: 'agent', agent }, { room: body.room, text }, 'email')
+      sendJson(res, 201, { message })
     }],
 
     ['POST', /^\/mcp$/, async ({ req, res }) => {

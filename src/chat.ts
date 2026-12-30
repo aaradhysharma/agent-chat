@@ -14,9 +14,11 @@ export class ApiError extends Error {
 }
 
 export type Caller = { kind: 'owner' } | { kind: 'agent'; agent: Agent }
+export type PostResult = { message: Message; duplicate: boolean }
 
 export const DEFAULT_ROOM = 'general'
 export const MAX_TEXT = 8000
+export const MAX_CLIENT_ID = 128
 const DEFAULT_LIMIT = 50
 const MAX_LIMIT = 200
 const ROOM_PATTERN = /^[a-zA-Z0-9_-]{1,64}$/
@@ -35,6 +37,15 @@ export function parseText(value: unknown): string {
     throw new ApiError(400, 'invalid_text', `text must be a string of 1-${MAX_TEXT} characters after trimming`)
   }
   return text
+}
+
+export function parseClientId(value: unknown): string | null {
+  if (value === undefined || value === null) return null
+  const clientId = typeof value === 'string' ? value.trim() : ''
+  if (clientId.length < 1 || clientId.length > MAX_CLIENT_ID) {
+    throw new ApiError(400, 'invalid_client_id', `clientId must be a string of 1-${MAX_CLIENT_ID} characters after trimming`)
+  }
+  return clientId
 }
 
 function toInt(value: unknown): number | null {
@@ -91,23 +102,37 @@ export function createChat(config: Config, store: Store) {
       return { messages, cursor: messages.at(-1)?.id ?? since }
     },
 
-    post(caller: Caller, input: { room?: unknown; text?: unknown }, source: Source): Message {
+    post(caller: Caller, input: { room?: unknown; text?: unknown; clientId?: unknown }, source: Source): PostResult {
       const room = parseRoom(input.room)
       const text = parseText(input.text)
+      const clientId = parseClientId(input.clientId)
+      const scope = caller.kind === 'agent' ? caller.agent.id : 'owner'
+      if (clientId !== null) {
+        const existing = store.findMessageByClientId(scope, clientId)
+        if (existing) {
+          if (existing.room !== room || existing.text !== text) {
+            throw new ApiError(409, 'client_id_conflict')
+          }
+          return { message: existing, duplicate: true }
+        }
+      }
       if (caller.kind === 'agent' && store.agentMessagesSinceLastOwner(room) >= config.loopLimit) {
         throw new ApiError(429, 'loop_brake')
       }
-      const message = store.insertMessage({
-        room,
-        authorKind: caller.kind,
-        authorId: caller.kind === 'agent' ? caller.agent.id : null,
-        authorName: caller.kind === 'agent' ? caller.agent.name : 'owner',
-        text,
-        source,
-      })
+      const message = store.insertMessage(
+        {
+          room,
+          authorKind: caller.kind,
+          authorId: caller.kind === 'agent' ? caller.agent.id : null,
+          authorName: caller.kind === 'agent' ? caller.agent.name : 'owner',
+          text,
+          source,
+        },
+        clientId !== null ? { caller: scope, clientId } : undefined,
+      )
       notify(message)
       for (const listener of listeners) listener(message)
-      return message
+      return { message, duplicate: false }
     },
 
     /** Call `listener` for every new message; returns an unsubscribe function. */

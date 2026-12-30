@@ -26,6 +26,13 @@ CREATE TABLE IF NOT EXISTS messages (
 
 CREATE INDEX IF NOT EXISTS messages_room_id ON messages (room, id);
 CREATE INDEX IF NOT EXISTS messages_room_kind_id ON messages (room, author_kind, id);
+
+CREATE TABLE IF NOT EXISTS message_idempotency (
+  caller     TEXT NOT NULL,
+  client_id  TEXT NOT NULL,
+  message_id INTEGER NOT NULL REFERENCES messages (id),
+  PRIMARY KEY (caller, client_id)
+);
 `
 
 export function openDb(path: string): DatabaseSync {
