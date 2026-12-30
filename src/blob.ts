@@ -45,6 +45,7 @@ export function createVercelBlobStore(pathname: string): BlobStore {
       const result = await get(pathname, { access: 'private', useCache: false })
       if (!result || result.statusCode !== 200 || !result.stream) return null
       const bytes = new Uint8Array(await new Response(result.stream).arrayBuffer())
+      console.log('blob load etag', JSON.stringify(result.blob.etag), 'hdr', JSON.stringify(result.headers.get('etag')))
       return { bytes, etag: result.blob.etag }
     },
 
@@ -66,6 +67,7 @@ export function createVercelBlobStore(pathname: string): BlobStore {
             })
         return res.etag
       } catch (err) {
+        console.log('blob save failed', etag === null ? 'create' : 'update', JSON.stringify(etag), (err as Error)?.name, (err as Error)?.message)
         if (
           err instanceof BlobPreconditionFailedError ||
           (err instanceof BlobError && /already exists/i.test(err.message))
