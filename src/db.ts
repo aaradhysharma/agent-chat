@@ -36,3 +36,10 @@ export function openDb(path: string): DatabaseSync {
   db.exec(SCHEMA)
   return db
 }
+
+export function openMemoryDb(snapshot?: Uint8Array | null): DatabaseSync {
+  const db = new DatabaseSync(':memory:')
+  if (snapshot && snapshot.byteLength > 0) db.deserialize(snapshot)
+  db.exec(SCHEMA)
+  return db
+}

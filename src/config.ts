@@ -24,6 +24,16 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   }
 }
 
+export const DEFAULT_BLOB_PATHNAME = 'agent-chat/agent-chat.sqlite'
+
+export function isBlobEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  return Boolean(env.BLOB_READ_WRITE_TOKEN?.trim() || env.BLOB_STORE_ID?.trim())
+}
+
+export function blobPathname(env: NodeJS.ProcessEnv = process.env): string {
+  return env.BLOB_PATHNAME?.trim() || DEFAULT_BLOB_PATHNAME
+}
+
 function intFromEnv(env: NodeJS.ProcessEnv, name: string, fallback: number, min: number, max: number): number {
   const raw = env[name]
   if (raw === undefined || raw === '') return fallback

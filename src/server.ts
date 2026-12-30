@@ -1,17 +1,31 @@
 import { createHash, timingSafeEqual } from 'node:crypto'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import http from 'node:http'
 import type { AddressInfo } from 'node:net'
+import { join } from 'node:path'
+import type { DatabaseSync } from 'node:sqlite'
 import { pathToFileURL } from 'node:url'
 import { ApiError, createChat, parseRoom, type Caller } from './chat.ts'
-import { loadConfig, type Config } from './config.ts'
+import { blobPathname, isBlobEnabled, loadConfig, type Config } from './config.ts'
 import { openDb } from './db.ts'
 import { handleMcp } from './mcp.ts'
 import { ConflictError, createStore } from './store.ts'
 
-const MAX_BODY_BYTES = 1024 * 1024
+export const MAX_BODY_BYTES = 1024 * 1024
 const HEARTBEAT_MS = 25_000
-const WATCH_PAGE = readFileSync(new URL('./public/index.html', import.meta.url), 'utf8')
+
+function loadWatchPage(): string {
+  for (const candidate of [
+    new URL('./public/index.html', import.meta.url),
+    new URL('../src/public/index.html', import.meta.url),
+    join(process.cwd(), 'src/public/index.html'),
+  ]) {
+    if (existsSync(candidate)) return readFileSync(candidate, 'utf8')
+  }
+  throw new Error('Could not find src/public/index.html')
+}
+
+const WATCH_PAGE = loadWatchPage()
 
 type Ctx = { req: http.IncomingMessage; res: http.ServerResponse; url: URL; params: string[] }
 type Route = [method: string, pattern: RegExp, handler: (ctx: Ctx) => void | Promise<void>]
@@ -91,8 +105,9 @@ function fromAddress(value: unknown): string {
   return (/<([^<>]*)>\s*$/.exec(value)?.[1] ?? value).trim()
 }
 
-export function createServer(config: Config): http.Server {
-  const db = openDb(config.dbPath)
+export type RequestHandler = (req: http.IncomingMessage, res: http.ServerResponse) => Promise<void>
+
+export function createRequestHandler(config: Config, db: DatabaseSync): RequestHandler {
   const store = createStore(db)
   const chat = createChat(config, store)
   const ownerKeyHash = sha256(config.ownerKey)
@@ -201,7 +216,7 @@ export function createServer(config: Config): http.Server {
     }],
   ]
 
-  const server = http.createServer(async (req, res) => {
+  return async (req, res) => {
     try {
       const url = new URL(req.url ?? '/', 'http://localhost')
       const matching = routes.filter(([, pattern]) => pattern.test(url.pathname))
@@ -223,13 +238,18 @@ export function createServer(config: Config): http.Server {
         sendJson(res, 500, { error: 'internal' })
       }
     }
-  })
+  }
+}
 
-  server.on('close', () => db.close())
+export function createServer(config: Config, db?: DatabaseSync): http.Server {
+  const owned = db === undefined
+  const activeDb = db ?? openDb(config.dbPath)
+  const server = http.createServer(createRequestHandler(config, activeDb))
+  if (owned) server.on('close', () => activeDb.close())
   return server
 }
 
-function main(): void {
+async function main(): Promise<void> {
   let config: Config
   try {
     config = loadConfig()
@@ -237,7 +257,13 @@ function main(): void {
     console.error(`agent-chat: ${(err as Error).message}`)
     process.exit(1)
   }
-  const server = createServer(config)
+  let server: http.Server
+  if (isBlobEnabled()) {
+    const { createBlobRequestHandler, createVercelBlobStore } = await import('./blob.ts')
+    server = http.createServer(createBlobRequestHandler(config, createVercelBlobStore(blobPathname())))
+  } else {
+    server = createServer(config)
+  }
   server.listen(config.port, config.host, () => {
     const { port } = server.address() as AddressInfo
     console.log(`agent-chat listening on http://${config.host}:${port}`)
