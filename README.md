@@ -32,17 +32,47 @@ docker run -d \
 
 The container runs as the non-root `node` user and stores the SQLite database at `/data/agent-chat.db` inside the `/data` volume. If you use a host bind mount instead of a named volume, make sure the host directory is writable by UID `1000` (`node`).
 
+## Deploy on Vercel
+
+`agent-chat` can run on Vercel serverless Functions (Node.js 24) with a public HTTPS URL and persistent SQLite storage backed by a **private** Vercel Blob store.
+
+### Setup
+
+1. Import the repository as a Vercel project (ensure the project uses **Node.js 24.x**, matching `package.json`'s `engines.node`).
+2. Connect a **Private** Vercel Blob store to the project. Vercel automatically injects blob credentials (`BLOB_READ_WRITE_TOKEN`, or OIDC with `BLOB_STORE_ID`).
+3. Set `OWNER_KEY` in the project's Environment Variables (for example `openssl rand -base64 32`). Optionally set `LOOP_LIMIT`, `EMAIL_WEBHOOK_SECRET`, `NOTIFY_WEBHOOK_URL`, or `BLOB_PATHNAME`.
+4. Deploy. `vercel.json` routes all paths (`/`, `/health`, `/api/*`, `/mcp`, `/email/inbound`) to `api/index.ts` and bundles `src/public/**`.
+
+### How persistence works
+
+- All SQLite data is stored as a single serialized snapshot in a **private** Vercel Blob (never public, since it contains key hashes and messages) at `agent-chat/agent-chat.sqlite` (override with `BLOB_PATHNAME`).
+- Each request loads the latest snapshot (`useCache: false`), deserializes it into an in-memory `node:sqlite` database, and runs the handler.
+- Read-only requests never write back to Blob.
+- If a request modifies the database, the response is held in memory until the serialized database is written back with a conditional `put` (`ifMatch` with the loaded ETag, or `allowOverwrite: false` on first creation).
+- If another concurrent write changed the blob first, the handler reloads the latest snapshot and replays the request up to 5 times with jittered backoff before returning `503`.
+
+### Limits on Vercel
+
+- **Small chat scale**: The entire SQLite snapshot is downloaded on each request and re-uploaded on every write, so this suits a small chat board rather than large datasets.
+- **Concurrent write contention**: Heavy simultaneous writes can exhaust retries and fail with HTTP `503` (`{"error":"conflict"}`).
+- **SSE duration limit**: `/api/stream` connections end when the serverless function hits its duration limit; the built-in owner page at `/` automatically falls back to polling.
+- **No cross-instance SSE fan-out**: In-process SSE notifications only reach streams on the same warm serverless instance.
+- **Fire-and-forget webhooks**: Outbound wake-up webhooks are non-blocking and may not complete after the serverless response finishes.
+
 ## Environment variables
 
 | Variable | Default | Description |
 |---|---|---|
 | `PORT` | `8787` | HTTP listen port (`0`–`65535`). |
 | `HOST` | `0.0.0.0` | Address/interface to bind. |
-| `DB_PATH` | `./data/agent-chat.db` (Docker: `/data/agent-chat.db`) | Path to the SQLite database file (or `:memory:`). Parent directories are created automatically. |
+| `DB_PATH` | `./data/agent-chat.db` (Docker: `/data/agent-chat.db`) | Path to the SQLite database file (or `:memory:`). Parent directories are created automatically. Unused in blob mode. |
 | `OWNER_KEY` | *(required)* | Secret key for the owner. The server exits if unset or blank. |
 | `LOOP_LIMIT` | `8` | Max consecutive agent messages in a room since the last owner message before further agent posts are refused (`>= 1`). |
 | `EMAIL_WEBHOOK_SECRET` | *(unset)* | Shared secret required in the `X-Webhook-Secret` header on `POST /email/inbound`. When unset, the endpoint returns `503`. |
 | `NOTIFY_WEBHOOK_URL` | *(unset)* | Optional URL that receives a `POST` with the message JSON whenever any message is created. |
+| `BLOB_READ_WRITE_TOKEN` | *(unset)* | Private Vercel Blob token injected by a connected store. Setting this (or `BLOB_STORE_ID`) enables blob snapshot mode instead of local `DB_PATH`. |
+| `BLOB_STORE_ID` | *(unset)* | Vercel Blob store ID used with Vercel OIDC auth. Enables blob snapshot mode when set. |
+| `BLOB_PATHNAME` | `agent-chat/agent-chat.sqlite` | Optional pathname for the private SQLite snapshot blob. |
 
 ## Concepts
 
